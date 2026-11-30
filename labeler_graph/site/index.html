@@ -98,13 +98,66 @@
   th { color: var(--text-2); font-weight: 500; }
   tfoot td { font-weight: 650; border-bottom: none; }
   .empty { text-align: center; padding: 60px 16px; color: var(--text-2); }
+  .tabs { background: var(--surface); border-bottom: 1px solid var(--rule); position: sticky; top: 0; z-index: 5; }
+  .tabs-in { max-width: 1040px; margin: 0 auto; padding: 0 16px; display: flex; align-items: center; gap: 4px; }
+  .brand { font-weight: 650; margin-right: 14px; }
+  .tabs a {
+    color: var(--text-2); text-decoration: none; font-size: 14px;
+    padding: 14px 12px 12px; border-bottom: 2px solid transparent;
+  }
+  .tabs a:hover { color: var(--text); }
+  .tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--series-1); font-weight: 600; }
+  main[hidden] { display: none; }
+  .launch { text-align: center; padding: 28px 16px; margin-top: 22px; }
+  .button {
+    display: inline-block; margin-top: 14px; padding: 11px 22px; border-radius: 8px;
+    background: var(--series-1); color: #fff; text-decoration: none; font-weight: 600;
+  }
+  .button:hover { filter: brightness(1.08); }
+  .steps { margin: 10px 0 0; padding-left: 20px; }
+  .steps li { margin-bottom: 8px; }
+  pre {
+    background: var(--page); border: 1px solid var(--rule); border-radius: 6px;
+    padding: 10px 12px; overflow-x: auto; font-size: 12.5px; margin: 8px 0 0;
+  }
 </style>
 </head>
 <body>
-<main>
+<nav class="tabs" aria-label="Pages">
+  <div class="tabs-in">
+    <span class="brand">PDF Labeler</span>
+    <a href="#stats" data-tab="stats">Stats</a>
+    <a href="#label" data-tab="label">Labeling</a>
+  </div>
+</nav>
+<main id="tab-stats">
   <h1>Labeling stats</h1>
   <p class="sub" id="subtitle">Loading…</p>
   <div id="content"></div>
+</main>
+<main id="tab-label" hidden>
+  <h1>Labeling</h1>
+  <p class="sub">Labeling runs on your own computer, so your PDFs, names and API key never go online.</p>
+  <section class="card launch">
+    <h2>Open the labeling app</h2>
+    <p class="note">Works when the app is running on this computer.</p>
+    <a class="button" id="open-labeler" href="http://127.0.0.1:8765/" target="_blank" rel="noopener">Open labeling</a>
+  </section>
+  <section class="card">
+    <h2>Not opening? Start it first</h2>
+    <ol class="steps">
+      <li>Open <b>Terminal</b> on your Mac.</li>
+      <li>Paste this and press Return:
+        <pre><code>cd ~/Desktop/PROJECT-REPOSITORY/pdf-labeler/labeler_graph &amp;&amp; ./start.sh</code></pre>
+      </li>
+      <li>The labeling page opens by itself. Keep Terminal open while you work.</li>
+    </ol>
+  </section>
+  <section class="card">
+    <h2>After a label job</h2>
+    <p class="note">Update this website's stats with every job so far:</p>
+    <pre><code>cd ~/Desktop/PROJECT-REPOSITORY/pdf-labeler/labeler_graph &amp;&amp; ./publish_stats.sh</code></pre>
+  </section>
 </main>
 
 <script>
@@ -360,6 +413,27 @@ function render(data) {
   draw();
   let timer;
   window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(draw, 150); });
+}
+
+// Tabs: Stats is home; #label shows the Labeling tab.
+function showTab() {
+  const tab = location.hash === "#label" ? "label" : "stats";
+  $("tab-stats").hidden = tab !== "stats";
+  $("tab-label").hidden = tab !== "label";
+  for (const a of document.querySelectorAll("[data-tab]")) {
+    if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  if (tab === "stats") window.dispatchEvent(new Event("resize"));  // redraw charts at full width
+}
+window.addEventListener("hashchange", showTab);
+showTab();
+
+// Opened from the local app itself: the labeling page is this same server.
+if (["127.0.0.1", "localhost"].includes(location.hostname)) {
+  const a = $("open-labeler");
+  a.href = "/";
+  a.removeAttribute("target");
 }
 
 fetch("metrics.json", { cache: "no-store" })
