@@ -33,3 +33,7 @@ names.docx
 scans
 doc/
 pdf-labeler-stats.json
+
+# Review app (labeler_graph)
+labeler_graph/.venv/
+.vercel

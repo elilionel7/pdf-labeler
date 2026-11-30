@@ -1,0 +1,162 @@
+"""Web app: access guard, rename on save, and the review log. No API calls."""
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import report
+from tracelog import TraceLog
+from web import create_app, parse_dates_field
+
+HOST = {"base_url": "http://127.0.0.1:8765"}
+
+
+def fake_state(path):
+    return {
+        "pdf_path": path,
+        "route": "careful",
+        "reasons": ["dates_mismatch"],
+        "suggested_name": "Alma Testperson_PCS_2-23-26.pdf",
+        "extraction": {"file_type": "PCS", "full_name": "Alma Testperson",
+                       "dates": ["2026-02-23"]},
+        "roster": {"read_name": "Alma Testperson", "final_name": "Alma Testperson",
+                   "snapped": True, "score": 1.0, "runner_up": "", "runner_up_score": 0},
+        "verification": {"file_type": "PCS", "full_name": "Alma Testperson",
+                         "dates": ["2026-02-24"], "unsure_dates": 0,
+                         "written_dates": ["2/24/26"]},
+        "steps": [{"node": "extractor", "summary": {"input_tokens": 100, "output_tokens": 20},
+                   "detail": {}}],
+    }
+
+
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.folder = root / "scans"
+        self.folder.mkdir()
+        for n in ("scan1.pdf", "scan2.pdf", "notes.txt"):
+            (self.folder / n).write_bytes(b"%PDF-1.4 test")
+        self.log = root / "reviews.jsonl"
+        patcher = patch.object(report, "REVIEW_LOG", self.log)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.app = create_app(labeler=fake_state, trace=TraceLog(False, root / "traces"))
+        self.client = self.app.test_client()
+        self.headers = {"X-Labeler-Token": self.app.config["TOKEN"]}
+
+    def call(self, method, path, body=None):
+        return getattr(self.client, method)(path, json=body, headers=self.headers, **HOST)
+
+    def load_folder(self):
+        self.assertEqual(self.call("post", "/api/folder", {"folder": str(self.folder)}).json,
+                         {"added": 2})
+        for _ in range(100):
+            items = self.call("get", "/api/items").json
+            if all(i["status"] == "ready" for i in items):
+                return items
+            time.sleep(0.01)
+        self.fail("labelling never finished")
+
+    def test_api_needs_the_token_and_a_local_host(self):
+        self.assertEqual(self.client.get("/api/items", **HOST).status_code, 403)
+        bad = {"X-Labeler-Token": "nope"}
+        self.assertEqual(self.client.get("/api/items", headers=bad, **HOST).status_code, 403)
+        other = self.client.get("/api/items", headers=self.headers,
+                                base_url="http://evil.example:8765")
+        self.assertEqual(other.status_code, 403)
+        self.assertEqual(self.call("get", "/api/items").status_code, 200)
+
+    def test_page_carries_the_token(self):
+        page = self.client.get("/", **HOST)
+        self.assertIn(self.app.config["TOKEN"], page.get_data(as_text=True))
+
+    def test_folder_loads_pdfs_once(self):
+        items = self.load_folder()
+        self.assertEqual(sorted(i["file"] for i in items), ["scan1.pdf", "scan2.pdf"])
+        again = self.call("post", "/api/folder", {"folder": str(self.folder)}).json
+        self.assertEqual(again, {"added": 0})
+        self.assertEqual(self.call("post", "/api/folder", {"folder": "/no/such"}).status_code, 400)
+
+    def test_detail_shows_both_reads(self):
+        item = self.load_folder()[0]
+        detail = self.call("get", f"/api/items/{item['id']}").json
+        self.assertEqual(detail["fields"], {"name": "Alma Testperson", "type": "PCS",
+                                            "dates": "2/23/26"})
+        self.assertEqual(detail["verifier"]["dates"], "2/24/26")
+        self.assertEqual(self.call("get", "/api/items/999").status_code, 404)
+
+    def test_save_renames_and_logs_without_names(self):
+        first, second = self.load_folder()
+        self.call("get", f"/api/items/{first['id']}")
+        resp = self.call("post", f"/api/items/{first['id']}/save",
+                         {"name": "alma testperson", "type": "PCS", "dates": "2/24/26"})
+        self.assertEqual(resp.json["file"], "Alma Testperson_PCS_2-24-26.pdf")
+        self.assertTrue((self.folder / "Alma Testperson_PCS_2-24-26.pdf").exists())
+
+        # Same name again gets a (2) suffix, like the desktop app.
+        resp = self.call("post", f"/api/items/{second['id']}/save",
+                         {"name": "Alma Testperson", "type": "PCS", "dates": "2/24/26"})
+        self.assertEqual(resp.json["file"], "Alma Testperson_PCS_2-24-26 (2).pdf")
+
+        # Saving twice is refused.
+        again = self.call("post", f"/api/items/{first['id']}/save",
+                          {"name": "X Y", "type": "PCS", "dates": "2/24/26"})
+        self.assertEqual(again.status_code, 400)
+
+        text = self.log.read_text()
+        for secret in ("Alma", "Testperson", "2-24-26", "scan"):
+            self.assertNotIn(secret, text)
+        first_review = json.loads(text.splitlines()[0])
+        self.assertEqual(first_review["edited"], ["dates"])
+        self.assertEqual(first_review["route"], "careful")
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+
+        stats = self.call("get", "/api/stats").json
+        self.assertEqual((stats["reviewed"], stats["lanes"]["careful"]["fixed"]), (2, 2))
+
+    def test_stats_page_and_history(self):
+        rows = [
+            {"saved_at": "2026-11-23T09:00:00", "route": "quick", "reasons": [], "edited": [],
+             "input_tokens": 1000, "output_tokens": 100},
+            {"saved_at": "2026-11-30T09:00:00", "route": "careful", "reasons": ["dates_unsure"],
+             "edited": ["dates"], "input_tokens": 1000, "output_tokens": 100},
+            {"saved_at": "2026-11-30T10:00:00", "route": "quick", "reasons": [], "edited": ["name"],
+             "input_tokens": 1000, "output_tokens": 100},
+        ]
+        jobs = report.metrics(rows)["jobs"]
+        self.assertEqual([j["date"] for j in jobs], ["2026-11-23", "2026-11-30"])
+        self.assertEqual([j["reviewed"] for j in jobs], [1, 2])
+        self.assertEqual(jobs[1]["lanes"]["quick"]["fixed"], 1)
+
+        self.assertEqual(self.client.get("/stats", **HOST).status_code, 200)
+        data = self.client.get("/metrics.json", **HOST).json
+        self.assertEqual(data["totals"]["reviewed"], 0)
+        self.assertEqual(self.client.get("/stats", base_url="http://evil.example:8765").status_code, 403)
+
+    def test_incomplete_fields_are_refused(self):
+        item = self.load_folder()[0]
+        for body in ({"name": "", "type": "PCS", "dates": "2/23/26"},
+                     {"name": "A B", "type": "XX", "dates": "2/23/26"},
+                     {"name": "A B", "type": "PCS", "dates": "soon"}):
+            resp = self.call("post", f"/api/items/{item['id']}/save", body)
+            self.assertEqual(resp.status_code, 400, body)
+        self.assertTrue((self.folder / item["file"]).exists())
+
+    def test_preview(self):
+        resp = self.call("post", "/api/preview",
+                         {"name": "a b", "type": "TS", "dates": "12/30/25, 1/2/26"})
+        self.assertEqual(resp.json["filename"], "A B_TS_12-30-25_1-2-26.pdf")
+        resp = self.call("post", "/api/preview", {"name": "a b", "type": "TS", "dates": ""})
+        self.assertEqual(resp.json["filename"], "")
+
+    def test_date_field_matches_the_desktop_app(self):
+        self.assertEqual([d.isoformat() for d in parse_dates_field("2/24/26, 2-23-2026 2/24/26")],
+                         ["2026-02-23", "2026-02-24"])
+
+
+if __name__ == "__main__":
+    unittest.main()

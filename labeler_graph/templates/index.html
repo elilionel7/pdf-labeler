@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="token" content="{{ token }}">
+  <title>PDF Labeler Review</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <h1>PDF Labeler <span>review</span></h1>
+    <form id="folder-form">
+      <input id="folder" placeholder="Folder of PDFs, e.g. ~/Desktop/scans" autocomplete="off" required>
+      <button type="submit">Add folder</button>
+    </form>
+    <div id="counts" aria-live="polite"></div>
+    <a href="/stats" target="_blank" rel="noopener">Stats</a>
+  </header>
+
+  <main>
+    <aside id="list" aria-label="Files"></aside>
+
+    <section id="review" hidden>
+      <div class="pdf"><iframe id="pdf" title="PDF preview"></iframe></div>
+      <div class="panel">
+        <p id="file-name" class="file"></p>
+        <div id="verdict"></div>
+
+        <form id="label-form">
+          <label>Name <input id="f-name" autocomplete="off"></label>
+          <label>Type
+            <select id="f-type">
+              <option value="">—</option>
+              <option>PCS</option><option>IHR</option><option>Trans</option>
+              <option>TS</option><option>E&amp;D</option>
+            </select>
+          </label>
+          <label>Dates <input id="f-dates" autocomplete="off" placeholder="2/23/26, 2/24/26"></label>
+          <p class="preview">New name: <code id="new-name">—</code></p>
+          <p id="save-error" class="error" role="alert"></p>
+          <div class="buttons">
+            <button type="submit" id="save">Save &amp; next <kbd>⌘↵</kbd></button>
+            <button type="button" id="skip" class="secondary">Skip</button>
+          </div>
+        </form>
+
+        <h2>The two reads</h2>
+        <table id="compare">
+          <thead><tr><th></th><th>Extractor</th><th>Verifier</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="roster-note" class="note"></p>
+
+        <details>
+          <summary>Trace</summary>
+          <pre id="trace"></pre>
+        </details>
+      </div>
+    </section>
+
+    <section id="empty">
+      <p>Add a folder of scanned PDFs. Each file is read twice, and files where the reads
+        disagree go to the top under <b>Careful look</b>.</p>
+      <p>Nothing is renamed until you press Save.</p>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

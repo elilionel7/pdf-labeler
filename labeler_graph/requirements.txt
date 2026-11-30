@@ -1,0 +1,4 @@
+anthropic>=0.111.0
+langgraph>=1.2.0
+pydantic>=2.0
+flask>=3.0
