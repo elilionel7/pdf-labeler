@@ -209,6 +209,16 @@ class WebTest(unittest.TestCase):
         resp = self.call("post", "/api/folder", {"folder": str(self.folder), "skip_named": False}).json
         self.assertEqual((resp["added"], resp["already_listed"]), (2, 2))
 
+    def test_usb_companion_files_are_left_out(self):
+        # What a Mac writes next to each file on a FAT32 USB drive: same name, "._" in front.
+        (self.folder / "._scan1.pdf").write_bytes(b"\x00\x05\x16\x07" + b"\x00" * 60)
+        (self.folder / "broken.pdf").write_bytes(b"not a pdf")
+        resp = self.call("post", "/api/folder", {"folder": str(self.folder)}).json
+        self.assertEqual((resp["added"], resp["not_pdf"]), (2, 1))
+        self.assertEqual(sorted(i["file"] for i in self.wait_ready()), ["scan1.pdf", "scan2.pdf"])
+        bad = self.call("post", "/api/folder", {"folder": str(self.folder / "._scan1.pdf")})
+        self.assertEqual(bad.status_code, 400)
+
     def test_paste_a_single_pdf_path(self):
         pasted = f"'{self.folder / 'scan2.pdf'}'"  # Finder's "Copy as Pathname" can add quotes
         resp = self.call("post", "/api/folder", {"folder": pasted}).json

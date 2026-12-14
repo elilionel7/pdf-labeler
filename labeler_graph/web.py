@@ -84,6 +84,18 @@ def unique_path(path: Path) -> Path:
     raise AssertionError("unreachable")
 
 
+def is_pdf(path: Path) -> bool:
+    """A real PDF: named .pdf, not hidden, and starting with %PDF, as Claude
+    requires. A "._" file from a USB drive passes the name test only."""
+    if path.suffix.lower() != ".pdf" or path.name.startswith(".") or not path.is_file():
+        return False
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) == b"%PDF"
+    except OSError:
+        return False
+
+
 def move(src: Path, dest: Path) -> Path:
     """Rename src to dest, adding " (2)" etc. if another file has that name.
 
@@ -208,14 +220,17 @@ class Workspace:
     def add_folder(self, folder: Path, skip_named: bool = True) -> Dict[str, int]:
         """Queue a folder's PDFs. With skip_named, files whose names already
         follow the label format (Name_TYPE_dates.pdf) are left out."""
-        pdfs = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf" and p.is_file())
+        # Hidden files are left out, like Finder does. That includes the "._"
+        # companions a Mac writes next to each file on a USB drive.
+        pdfs = sorted(p for p in folder.iterdir()
+                      if p.suffix.lower() == ".pdf" and not p.name.startswith(".") and p.is_file())
         named = [p for p in pdfs if skip_named and parse_gold(p.stem) is not None]
         counts = self.add_files([p for p in pdfs if p not in named])
         return {**counts, "skipped_named": len(named)}
 
     def add_files(self, paths: List[Path]) -> Dict[str, int]:
         """Queue PDFs to be read. Files already in the list are not read again."""
-        pdfs = [p for p in paths if p.suffix.lower() == ".pdf" and p.is_file()]
+        pdfs = [p for p in paths if is_pdf(p)]
         with self.lock:
             known = {i.path.resolve() for i in self.items.values()}
             new = []
@@ -351,6 +366,9 @@ def create_app(labeler: Optional[Callable[[str], Dict[str, Any]]] = None,
         if path and path.is_dir():
             return jsonify(work.add_folder(path, bool(body.get("skip_named", True))))
         if path and path.is_file() and path.suffix.lower() == ".pdf":
+            if not is_pdf(path):
+                return jsonify(error="That file isn't a readable PDF "
+                                     "(hidden \"._\" files from USB drives aren't scans)."), 400
             return jsonify({**work.add_files([path]), "skipped_named": 0})
         return jsonify(error="That isn't a folder or a PDF on this computer."), 400
 
