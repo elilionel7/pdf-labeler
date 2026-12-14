@@ -52,8 +52,8 @@ class WebTest(unittest.TestCase):
         return getattr(self.client, method)(path, json=body, headers=self.headers, **HOST)
 
     def load_folder(self):
-        self.assertEqual(self.call("post", "/api/folder", {"folder": str(self.folder)}).json,
-                         {"added": 2})
+        self.assertEqual(self.call("post", "/api/folder", {"folder": str(self.folder)}).json["added"],
+                         2)
         for _ in range(100):
             items = self.call("get", "/api/items").json
             if all(i["status"] == "ready" for i in items):
@@ -78,7 +78,7 @@ class WebTest(unittest.TestCase):
         items = self.load_folder()
         self.assertEqual(sorted(i["file"] for i in items), ["scan1.pdf", "scan2.pdf"])
         again = self.call("post", "/api/folder", {"folder": str(self.folder)}).json
-        self.assertEqual(again, {"added": 0})
+        self.assertEqual((again["added"], again["already_listed"]), (0, 2))
         self.assertEqual(self.call("post", "/api/folder", {"folder": "/no/such"}).status_code, 400)
 
     def test_detail_shows_both_reads(self):
@@ -190,6 +190,57 @@ class WebTest(unittest.TestCase):
         data = self.client.get("/metrics.json", **HOST).json
         self.assertEqual(data["totals"]["reviewed"], 0)
         self.assertEqual(self.client.get("/stats", base_url="http://evil.example:8765").status_code, 403)
+
+    def wait_ready(self):
+        for _ in range(100):
+            items = self.call("get", "/api/items").json
+            if all(i["status"] == "ready" for i in items):
+                return items
+            time.sleep(0.01)
+        self.fail("labelling never finished")
+
+    def test_folder_skips_files_already_named(self):
+        (self.folder / "Alma Testperson_PCS_2-23-26.pdf").write_bytes(b"%PDF-1.4 done")
+        (self.folder / "Alma Testperson_PCS_2-24-26 (2).pdf").write_bytes(b"%PDF-1.4 done")
+        resp = self.call("post", "/api/folder", {"folder": str(self.folder), "skip_named": True}).json
+        self.assertEqual((resp["added"], resp["skipped_named"]), (2, 2))
+        self.assertEqual(sorted(i["file"] for i in self.wait_ready()), ["scan1.pdf", "scan2.pdf"])
+        # Unticked, the named files are added too.
+        resp = self.call("post", "/api/folder", {"folder": str(self.folder), "skip_named": False}).json
+        self.assertEqual((resp["added"], resp["already_listed"]), (2, 2))
+
+    def test_paste_a_single_pdf_path(self):
+        pasted = f"'{self.folder / 'scan2.pdf'}'"  # Finder's "Copy as Pathname" can add quotes
+        resp = self.call("post", "/api/folder", {"folder": pasted}).json
+        self.assertEqual(resp["added"], 1)
+        self.assertEqual([i["file"] for i in self.wait_ready()], ["scan2.pdf"])
+        bad = self.call("post", "/api/folder", {"folder": str(self.folder / "notes.txt")})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_choose_folder_and_files(self):
+        import web
+        with patch.object(web, "pick", return_value=[self.folder / "scan1.pdf",
+                                                      self.folder / "notes.txt"]):
+            resp = self.call("post", "/api/pick", {"kind": "files"}).json
+        self.assertEqual((resp["added"], resp["not_pdf"]), (1, 1))
+        with patch.object(web, "pick", return_value=[self.folder]):
+            resp = self.call("post", "/api/pick", {"kind": "folder"}).json
+        self.assertEqual((resp["added"], resp["already_listed"]), (1, 1))
+        with patch.object(web, "pick", return_value=None):
+            self.assertEqual(self.call("post", "/api/pick", {"kind": "files"}).json,
+                             {"cancelled": True})
+        self.assertEqual(self.call("post", "/api/pick", {"kind": "rm"}).status_code, 400)
+
+    def test_review_time_uses_active_seconds_and_is_capped(self):
+        first, _ = self.load_folder()
+        self.call("get", f"/api/items/{first['id']}")
+        self.call("post", f"/api/items/{first['id']}/save",
+                  {"name": "A B", "type": "PCS", "dates": "2/23/26", "active_seconds": 12.5})
+        self.assertEqual(report.load_reviews()[0]["review_seconds"], 12.5)
+        long_break = {"saved_at": "2026-12-14T09:00:00", "route": "careful", "reasons": [],
+                      "edited": [], "review_seconds": 5000}
+        self.assertEqual(report.summarize([long_break])["lanes"]["careful"]["review_seconds"],
+                         report.MAX_FILE_SECONDS)
 
     def test_incomplete_fields_are_refused(self):
         item = self.load_folder()[0]

@@ -59,6 +59,16 @@ def load_reviews(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     return sorted(kept, key=lambda r: r["saved_at"])
 
 
+# No single file counts for more than this. The app now pauses the clock when
+# you step away, but older saves timed breaks too; the cap keeps a call or a
+# coffee from inflating the totals.
+MAX_FILE_SECONDS = 120
+
+
+def review_seconds(record: Dict[str, Any]) -> float:
+    return min(record.get("review_seconds") or 0, MAX_FILE_SECONDS)
+
+
 def summarize(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
     lanes = {}
     for lane in ("quick", "careful"):
@@ -68,7 +78,7 @@ def summarize(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
             "reviewed": len(rows),
             "fixed": len(fixed),
             "fields": dict(Counter(f for r in fixed for f in r["edited"])),
-            "review_seconds": round(sum(r.get("review_seconds") or 0 for r in rows)),
+            "review_seconds": round(sum(review_seconds(r) for r in rows)),
         }
     reasons = Counter(x for r in reviews for x in r["reasons"])
     return {

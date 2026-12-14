@@ -18,6 +18,8 @@ import itertools
 import os
 import re
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -29,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 
+from evaluate import parse_gold
 from graph import build_graph, label_pdf
 from report import append_review, load_reviews, metrics, summarize
 from tracelog import TraceLog
@@ -93,6 +96,42 @@ def move(src: Path, dest: Path) -> Path:
         dest = unique_path(dest)
     os.rename(src, dest)
     return dest
+
+
+# The Mac's own Choose Folder / Choose File dialogs, via AppleScript. A web
+# page can't learn a picked file's path, but this server runs on the same
+# Mac, so it can ask the system for one.
+PICK_SCRIPTS = {
+    "folder": [
+        "activate",
+        'POSIX path of (choose folder with prompt "Choose a folder of scanned PDFs")',
+    ],
+    "files": [
+        "activate",
+        'set picked to choose file of type {"com.adobe.pdf"} '
+        'with prompt "Choose the PDFs to label" with multiple selections allowed',
+        'set out to ""',
+        "repeat with f in picked",
+        "set out to out & POSIX path of f & linefeed",
+        "end repeat",
+        "return out",
+    ],
+}
+
+
+def pick(kind: str) -> Optional[List[Path]]:
+    """Show the chooser and return the picked paths, or None if cancelled."""
+    if sys.platform != "darwin":
+        raise ValueError("Choosing works on a Mac only. Paste the path instead.")
+    args = ["osascript"]
+    for line in PICK_SCRIPTS[kind]:
+        args += ["-e", line]
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode != 0:
+        if "-128" in result.stderr:  # the Cancel button
+            return None
+        raise ValueError("Couldn't open the chooser. Paste the path instead.")
+    return [Path(line) for line in result.stdout.splitlines() if line.strip()]
 
 
 @dataclass
@@ -166,16 +205,30 @@ class Workspace:
         self.pool = ThreadPoolExecutor(WORKERS)
         self._ids = itertools.count(1)
 
-    def add_folder(self, folder: Path) -> int:
+    def add_folder(self, folder: Path, skip_named: bool = True) -> Dict[str, int]:
+        """Queue a folder's PDFs. With skip_named, files whose names already
+        follow the label format (Name_TYPE_dates.pdf) are left out."""
         pdfs = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf" and p.is_file())
+        named = [p for p in pdfs if skip_named and parse_gold(p.stem) is not None]
+        counts = self.add_files([p for p in pdfs if p not in named])
+        return {**counts, "skipped_named": len(named)}
+
+    def add_files(self, paths: List[Path]) -> Dict[str, int]:
+        """Queue PDFs to be read. Files already in the list are not read again."""
+        pdfs = [p for p in paths if p.suffix.lower() == ".pdf" and p.is_file()]
         with self.lock:
             known = {i.path.resolve() for i in self.items.values()}
-            new = [Item(str(next(self._ids)), p) for p in pdfs if p.resolve() not in known]
+            new = []
+            for p in sorted(pdfs):
+                if p.resolve() not in known:
+                    known.add(p.resolve())
+                    new.append(Item(str(next(self._ids)), p))
             for item in new:
                 self.items[item.id] = item
         for item in new:
             self.pool.submit(self._label, item)
-        return len(new)
+        return {"added": len(new), "already_listed": len(pdfs) - len(new),
+                "not_pdf": len(paths) - len(pdfs)}
 
     def _label(self, item: Item) -> None:
         item.status = "reading"
@@ -194,8 +247,14 @@ class Workspace:
             abort(404)
         return item
 
-    def save(self, item: Item, name: str, ftype: str, dates_raw: str) -> Item:
-        """Rename the file. A saved file can be saved again to correct it."""
+    def save(self, item: Item, name: str, ftype: str, dates_raw: str,
+             active_seconds: Optional[float] = None) -> Item:
+        """Rename the file. A saved file can be saved again to correct it.
+
+        active_seconds is the time the page saw you working on this file
+        (it stops counting while you're away). Without it, the time since
+        the file was opened is used.
+        """
         if item.status not in ("ready", "renamed"):
             raise ValueError("This file isn't ready to save.")
         filename = proposed_filename(name, ftype, dates_raw)
@@ -206,9 +265,11 @@ class Workspace:
         target = move(item.path, item.path.with_name(filename))
 
         now = time.monotonic()
-        if item.opened_at:
+        if active_seconds is not None:
+            item.review_seconds += max(0.0, float(active_seconds))
+        elif item.opened_at:
             item.review_seconds += now - item.opened_at
-            item.opened_at = now  # so saving twice without reopening isn't counted twice
+        item.opened_at = now  # so saving twice without reopening isn't counted twice
         s = item.suggestion()
         edited = [k for k, changed in (
             ("name", clean_name(name).lower() != s["name"].lower()),
@@ -283,10 +344,32 @@ def create_app(labeler: Optional[Callable[[str], Dict[str, Any]]] = None,
 
     @app.post("/api/folder")
     def add_folder():
-        folder = Path(os.path.expanduser((request.get_json(force=True) or {}).get("folder", "")))
-        if not folder.is_dir():
-            return jsonify(error="That folder doesn't exist."), 400
-        return jsonify(added=work.add_folder(folder))
+        """A pasted path: a folder, or a single PDF."""
+        body = request.get_json(force=True) or {}
+        raw = str(body.get("folder", "")).strip().strip("'\"")  # Finder may add quotes
+        path = Path(os.path.expanduser(raw)) if raw else None
+        if path and path.is_dir():
+            return jsonify(work.add_folder(path, bool(body.get("skip_named", True))))
+        if path and path.is_file() and path.suffix.lower() == ".pdf":
+            return jsonify({**work.add_files([path]), "skipped_named": 0})
+        return jsonify(error="That isn't a folder or a PDF on this computer."), 400
+
+    @app.post("/api/pick")
+    def pick_and_add():
+        """Open the Mac's own chooser, then add what was picked."""
+        body = request.get_json(force=True) or {}
+        kind = body.get("kind")
+        if kind not in PICK_SCRIPTS:
+            return jsonify(error="Unknown chooser."), 400
+        try:
+            picked = pick(kind)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if picked is None:
+            return jsonify(cancelled=True)
+        if kind == "folder":
+            return jsonify(work.add_folder(picked[0], bool(body.get("skip_named", True))))
+        return jsonify({**work.add_files(picked), "skipped_named": 0})
 
     @app.get("/api/items")
     def items():
@@ -308,7 +391,9 @@ def create_app(labeler: Optional[Callable[[str], Dict[str, Any]]] = None,
         body = request.get_json(force=True) or {}
         try:
             with work.lock:
-                work.save(it, body.get("name", ""), body.get("type", ""), body.get("dates", ""))
+                active = body.get("active_seconds")
+                work.save(it, body.get("name", ""), body.get("type", ""), body.get("dates", ""),
+                          active if isinstance(active, (int, float)) else None)
         except (ValueError, OSError) as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(it.summary())

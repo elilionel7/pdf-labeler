@@ -11,10 +11,16 @@
   <header>
     <h1>PDF Labeler <span>review</span></h1>
     <form id="folder-form">
-      <input id="folder" placeholder="Folder of PDFs, e.g. ~/Desktop/scans" autocomplete="off" required>
-      <button type="submit">Add folder</button>
+      <input id="folder" placeholder="Paste a folder or PDF path, e.g. ~/Desktop/scans" autocomplete="off" required>
+      <button type="submit">Add</button>
+      <button type="button" id="pick-folder" class="secondary">Choose folder…</button>
+      <button type="button" id="pick-files" class="secondary">Choose files…</button>
+      <label class="check" title="Leave out files whose names already look like Name_TYPE_dates.pdf">
+        <input type="checkbox" id="skip-named" checked> Skip files already named
+      </label>
     </form>
     <div id="counts" aria-live="polite"></div>
+    <span id="timer-state" class="timer" hidden>Review timer paused</span>
     <a href="/stats" target="_blank" rel="noopener">Stats</a>
   </header>
 
@@ -60,7 +66,7 @@
     </section>
 
     <section id="empty">
-      <p>Add a folder of scanned PDFs. Each file is read twice, and files where the reads
+      <p>Add a folder of scanned PDFs, or choose some files from one. Each file is read twice, and files where the reads
         disagree go to the top under <b>Careful look</b>.</p>
       <p>Nothing is renamed until you press Save.</p>
     </section>

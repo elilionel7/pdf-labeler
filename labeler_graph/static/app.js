@@ -103,6 +103,7 @@ function updatePreview() {
 async function open(id) {
   const item = await api(`/api/items/${id}`);
   current = item;
+  resetReviewClock();
   $("empty").hidden = true;
   $("review").hidden = false;
   $("pdf").src = `/api/items/${id}/pdf?token=${encodeURIComponent(TOKEN)}`;
@@ -185,16 +186,80 @@ function nextId(afterId, order = listOrder()) {
   return ready.find((id) => !skipped.has(id)) ?? ready[0];
 }
 
+// Adding files: paste a path, or use the Mac's own chooser.
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function addedMessage(r) {
+  const parts = [r.added ? `Added ${plural(r.added, "file")}` : "No new files to add"];
+  if (r.skipped_named) parts.push(`skipped ${r.skipped_named} already named`);
+  if (r.already_listed) parts.push(`${r.already_listed} already in the list`);
+  if (r.not_pdf) parts.push(`${r.not_pdf} not PDFs`);
+  return parts.join(" · ");
+}
+
+async function addFrom(path, body) {
+  const result = await api(path, { method: "POST", body: JSON.stringify(body) });
+  if (result.cancelled) return;
+  showNote(addedMessage(result));
+  await refresh();
+}
+
 $("folder-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await api("/api/folder", { method: "POST", body: JSON.stringify({ folder: $("folder").value }) });
+    await addFrom("/api/folder", { folder: $("folder").value, skip_named: $("skip-named").checked });
     $("folder").value = "";
-    await refresh();
   } catch (err) {
     alert(err.message);
   }
 });
+
+for (const [button, kind] of [["pick-folder", "folder"], ["pick-files", "files"]]) {
+  $(button).addEventListener("click", async () => {
+    $(button).disabled = true;  // the chooser opens as its own window
+    try {
+      await addFrom("/api/pick", { kind, skip_named: $("skip-named").checked });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      $(button).disabled = false;
+    }
+  });
+}
+
+// Review time: count only time you're working on the open file. The clock
+// pauses after IDLE_SECONDS with no mouse, keys or scrolling, and while the
+// tab is hidden. Clicking into the PDF counts as activity.
+const IDLE_SECONDS = 90;
+let lastActive = Date.now();
+let lastTick = Date.now();
+let activeMs = 0;
+
+function markActive() {
+  lastActive = Date.now();
+}
+for (const ev of ["mousemove", "mousedown", "keydown", "wheel", "scroll", "touchstart", "input"]) {
+  document.addEventListener(ev, markActive, { passive: true, capture: true });
+}
+window.addEventListener("blur", () => {
+  // Focus moving into the PDF preview is reading, not leaving.
+  if (document.activeElement === $("pdf")) markActive();
+});
+setInterval(() => {
+  const now = Date.now();
+  const idle = document.hidden || now - lastActive > IDLE_SECONDS * 1000;
+  if (!idle && current) activeMs += now - lastTick;
+  lastTick = now;
+  $("timer-state").hidden = !(idle && current);
+}, 1000);
+
+function resetReviewClock() {
+  activeMs = 0;
+  lastTick = Date.now();
+  markActive();
+}
 
 $("label-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -205,7 +270,7 @@ $("label-form").addEventListener("submit", async (e) => {
     const order = listOrder();
     const saved = await api(`/api/items/${done}/save`, {
       method: "POST",
-      body: JSON.stringify(fieldValues()),
+      body: JSON.stringify({ ...fieldValues(), active_seconds: Math.round(activeMs / 100) / 10 }),
     });
     skipped.delete(done);
     showUndo(done, saved.file);
@@ -236,9 +301,20 @@ let undoTimer = null;
 function showUndo(id, file) {
   undoFor = id;
   $("toast-text").textContent = `Saved as ${file}`;
+  $("undo").hidden = false;
   $("toast").hidden = false;
   clearTimeout(undoTimer);
   undoTimer = setTimeout(hideUndo, UNDO_SECONDS * 1000);
+}
+
+// A short message in the same bar, with nothing to undo.
+function showNote(text) {
+  undoFor = null;
+  $("toast-text").textContent = text;
+  $("undo").hidden = true;
+  $("toast").hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(hideUndo, 5000);
 }
 
 function hideUndo() {

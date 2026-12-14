@@ -34,7 +34,11 @@ cd labeler_graph
 The first run builds a separate `.venv` (needs Python 3.10+). The browser then
 opens `http://127.0.0.1:8765`.
 
-1. Paste a folder path (e.g. `~/Desktop/scans`) and press **Add folder**.
+1. Paste a folder or PDF path (e.g. `~/Desktop/scans`) and press **Add**, or
+   use **Choose folder…** / **Choose files…** (pick several PDFs at once).
+   With **Skip files already named** ticked, files already called
+   `Name_TYPE_dates.pdf` are left out, so a half-done folder picks up where
+   you stopped.
 2. Work through **Careful look** first. The table shows both reads side by side
    with the differences highlighted.
 3. Fix anything wrong and press **Save & next** (⌘↵). Nothing is renamed until
@@ -43,6 +47,11 @@ opens `http://127.0.0.1:8765`.
    seconds after each save: the old filename comes back. Later, open the file
    under **Saved**, fix it and press **Save correction**: the same file is
    renamed, never copied, and the stats count it once.
+
+Review time counts only while you're working: the clock pauses after 90
+seconds with no mouse, keys or scrolling, or when the tab is hidden ("Review
+timer paused" shows at the top). In the stats, no single file counts for more
+than 2 minutes, which also tidies up jobs saved before the pause existed.
 
 ## Share your results
 

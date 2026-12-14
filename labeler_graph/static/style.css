@@ -52,8 +52,12 @@ header {
 h1 { font-size: 16px; margin: 0; }
 h1 span { color: var(--muted); font-weight: 400; }
 h2 { font-size: 13px; margin: 18px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-#folder-form { display: flex; gap: 6px; flex: 1; min-width: 260px; }
-#folder { flex: 1; }
+#folder-form { display: flex; gap: 6px; flex: 1; min-width: 260px; flex-wrap: wrap; align-items: center; }
+#folder { flex: 1; min-width: 220px; }
+.check { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.check input { margin: 0; }
+.timer { font-size: 12px; color: var(--careful); background: var(--careful-bg); border-radius: 999px; padding: 2px 9px; }
+.timer[hidden] { display: none; }
 #counts { color: var(--muted); font-size: 13px; }
 input, select, button {
   font: inherit;
