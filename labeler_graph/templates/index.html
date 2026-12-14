@@ -40,7 +40,7 @@
           <p class="preview">New name: <code id="new-name">—</code></p>
           <p id="save-error" class="error" role="alert"></p>
           <div class="buttons">
-            <button type="submit" id="save">Save &amp; next <kbd>⌘↵</kbd></button>
+            <button type="submit" id="save"><span id="save-label">Save &amp; next</span> <kbd>⌘↵</kbd></button>
             <button type="button" id="skip" class="secondary">Skip</button>
           </div>
         </form>
@@ -65,6 +65,11 @@
       <p>Nothing is renamed until you press Save.</p>
     </section>
   </main>
+
+  <div id="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="undo">Undo <kbd>⌘Z</kbd></button>
+  </div>
 
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>

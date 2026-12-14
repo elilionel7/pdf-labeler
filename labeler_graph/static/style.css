@@ -84,7 +84,18 @@ main { flex: 1; display: flex; min-height: 0; }
 .row.quick { border-left-color: var(--quick); }
 .row .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .sub { display: block; font-size: 12px; color: var(--muted); }
-.row.renamed .name { color: var(--muted); text-decoration: line-through; }
+.row.renamed .name { color: var(--muted); }
+#verdict.saved { background: var(--selected); color: var(--text); }
+
+#toast {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10;
+  display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px);
+  background: var(--text); color: var(--bg); border-radius: 10px;
+  padding: 10px 10px 10px 16px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+}
+#toast[hidden] { display: none; }
+#toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#toast button { background: var(--bg); color: var(--text); border-color: var(--bg); flex-shrink: 0; }
 
 #review { flex: 1; display: flex; min-width: 0; }
 #review[hidden], #empty[hidden] { display: none; }

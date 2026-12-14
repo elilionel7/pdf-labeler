@@ -20,6 +20,7 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
@@ -80,6 +81,20 @@ def unique_path(path: Path) -> Path:
     raise AssertionError("unreachable")
 
 
+def move(src: Path, dest: Path) -> Path:
+    """Rename src to dest, adding " (2)" etc. if another file has that name.
+
+    A dest that is src itself (same name, or only the capitals differ on a
+    case-insensitive disk) is renamed straight, never numbered.
+    """
+    if dest == src:
+        return src
+    if dest.exists() and not dest.samefile(src):
+        dest = unique_path(dest)
+    os.rename(src, dest)
+    return dest
+
+
 @dataclass
 class Item:
     id: str
@@ -88,6 +103,11 @@ class Item:
     state: Dict[str, Any] = field(default_factory=dict)
     error: str = ""
     opened_at: Optional[float] = None
+    # Each save pushes what to put back on Undo: the path and status before it,
+    # and the review line it wrote. All saves of one file share review_id.
+    saves: List[Dict[str, Any]] = field(default_factory=list)
+    review_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    review_seconds: float = 0.0
 
     def suggestion(self) -> Dict[str, Any]:
         read = self.state.get("extraction") or {}
@@ -113,10 +133,12 @@ class Item:
         s = self.suggestion()
         second = self.state.get("verification") or {}
         roster = self.state.get("roster") or {}
+        extractor = {"name": s["name"], "type": s["type"], "dates": dates_to_string(s["dates"])}
         return {
             **self.summary(),
-            "fields": {"name": s["name"], "type": s["type"],
-                       "dates": dates_to_string(s["dates"])},
+            # The form shows what you last saved; before that, the extractor's read.
+            "fields": self.saves[-1]["fields"] if self.saves else extractor,
+            "extractor": extractor,
             "verifier": {
                 "name": second.get("full_name", ""),
                 "type": second.get("file_type", ""),
@@ -173,15 +195,20 @@ class Workspace:
         return item
 
     def save(self, item: Item, name: str, ftype: str, dates_raw: str) -> Item:
-        if item.status != "ready":
+        """Rename the file. A saved file can be saved again to correct it."""
+        if item.status not in ("ready", "renamed"):
             raise ValueError("This file isn't ready to save.")
         filename = proposed_filename(name, ftype, dates_raw)
         if not filename:
             raise ValueError("Fill in name, type and at least one date (like 2/23/26).")
         dates = parse_dates_field(dates_raw)
-        target = unique_path(item.path.with_name(filename))
-        os.rename(item.path, target)
+        before = {"from_path": item.path, "from_status": item.status}
+        target = move(item.path, item.path.with_name(filename))
 
+        now = time.monotonic()
+        if item.opened_at:
+            item.review_seconds += now - item.opened_at
+            item.opened_at = now  # so saving twice without reopening isn't counted twice
         s = item.suggestion()
         edited = [k for k, changed in (
             ("name", clean_name(name).lower() != s["name"].lower()),
@@ -190,17 +217,33 @@ class Workspace:
         ) if changed]
         usage = [st["summary"] for st in item.state.get("steps", [])
                  if "input_tokens" in st["summary"]]
-        append_review({
+        record = append_review({
+            "review_id": item.review_id,
             "route": item.state.get("route"),
             "reasons": item.state.get("reasons", []),
             "edited": edited,
-            "review_seconds": round(time.monotonic() - item.opened_at, 1)
-            if item.opened_at else None,
+            "review_seconds": round(item.review_seconds, 1),
             "input_tokens": sum(u["input_tokens"] for u in usage),
             "output_tokens": sum(u["output_tokens"] for u in usage),
         })
+        fields = {"name": clean_name(name), "type": ftype, "dates": dates_to_string(dates)}
+        item.saves.append({**before, "record": record, "fields": fields})
         item.path = target
         item.status = "renamed"
+        return item
+
+    def undo(self, item: Item) -> Item:
+        """Put back the filename and status from before the last save."""
+        if not item.saves:
+            raise ValueError("There's no save to undo for this file.")
+        last = item.saves[-1]
+        back = move(item.path, last["from_path"])
+        item.saves.pop()
+        item.path = back
+        item.status = last["from_status"]
+        # The stats go back to the save before this one, or drop the file.
+        append_review(item.saves[-1]["record"] if item.saves
+                      else {"review_id": item.review_id, "undone": True})
         return item
 
 
@@ -266,6 +309,16 @@ def create_app(labeler: Optional[Callable[[str], Dict[str, Any]]] = None,
         try:
             with work.lock:
                 work.save(it, body.get("name", ""), body.get("type", ""), body.get("dates", ""))
+        except (ValueError, OSError) as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(it.summary())
+
+    @app.post("/api/items/<item_id>/undo")
+    def undo(item_id: str):
+        it = work.get(item_id)
+        try:
+            with work.lock:
+                work.undo(it)
         except (ValueError, OSError) as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(it.summary())

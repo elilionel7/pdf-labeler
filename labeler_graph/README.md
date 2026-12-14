@@ -39,6 +39,10 @@ opens `http://127.0.0.1:8765`.
    with the differences highlighted.
 3. Fix anything wrong and press **Save & next** (⌘↵). Nothing is renamed until
    you save, and an existing name gets ` (2)` added, like the desktop app.
+4. Saved the wrong thing? Press **Undo** (or ⌘Z) in the bar that shows for 10
+   seconds after each save: the old filename comes back. Later, open the file
+   under **Saved**, fix it and press **Save correction**: the same file is
+   renamed, never copied, and the stats count it once.
 
 ## Share your results
 

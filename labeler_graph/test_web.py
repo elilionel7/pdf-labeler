@@ -102,11 +102,6 @@ class WebTest(unittest.TestCase):
                          {"name": "Alma Testperson", "type": "PCS", "dates": "2/24/26"})
         self.assertEqual(resp.json["file"], "Alma Testperson_PCS_2-24-26 (2).pdf")
 
-        # Saving twice is refused.
-        again = self.call("post", f"/api/items/{first['id']}/save",
-                          {"name": "X Y", "type": "PCS", "dates": "2/24/26"})
-        self.assertEqual(again.status_code, 400)
-
         text = self.log.read_text()
         for secret in ("Alma", "Testperson", "2-24-26", "scan"):
             self.assertNotIn(secret, text)
@@ -117,6 +112,65 @@ class WebTest(unittest.TestCase):
 
         stats = self.call("get", "/api/stats").json
         self.assertEqual((stats["reviewed"], stats["lanes"]["careful"]["fixed"]), (2, 2))
+
+    def pdfs(self):
+        return sorted(p.name for p in self.folder.glob("*.pdf"))
+
+    def save(self, item_id, dates, name="Alma Testperson"):
+        return self.call("post", f"/api/items/{item_id}/save",
+                         {"name": name, "type": "PCS", "dates": dates})
+
+    def test_saving_again_renames_the_same_file(self):
+        first, _ = self.load_folder()
+        self.save(first["id"], "2/23/26")
+        resp = self.save(first["id"], "2/24/26")
+        self.assertEqual(resp.json["file"], "Alma Testperson_PCS_2-24-26.pdf")
+        self.assertEqual(self.pdfs(), ["Alma Testperson_PCS_2-24-26.pdf", "scan2.pdf"])
+
+        # Reopened, the form shows what was saved; the table keeps the extractor's read.
+        detail = self.call("get", f"/api/items/{first['id']}").json
+        self.assertEqual(detail["fields"]["dates"], "2/24/26")
+        self.assertEqual(detail["extractor"]["dates"], "2/23/26")
+
+        # Only capitals change: renamed in place, no " (2)".
+        resp = self.save(first["id"], "2/24/26", name="ALMA TESTPERSON")
+        self.assertEqual(len(self.pdfs()), 2)
+        self.assertNotIn("(2)", resp.json["file"])
+
+        # Counted once in the stats, as its latest save (dates changed).
+        reviews = report.load_reviews()
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["edited"], ["dates"])
+
+    def test_undo_puts_the_old_name_back(self):
+        first, _ = self.load_folder()
+        self.assertEqual(self.call("post", f"/api/items/{first['id']}/undo").status_code, 400)
+
+        self.save(first["id"], "2/23/26")
+        self.save(first["id"], "2/24/26")
+        resp = self.call("post", f"/api/items/{first['id']}/undo")
+        self.assertEqual((resp.json["file"], resp.json["status"]),
+                         ("Alma Testperson_PCS_2-23-26.pdf", "renamed"))
+        self.assertEqual(report.load_reviews()[0]["edited"], [])  # back to the first save
+
+        resp = self.call("post", f"/api/items/{first['id']}/undo")
+        self.assertEqual((resp.json["file"], resp.json["status"]), ("scan1.pdf", "ready"))
+        self.assertEqual(self.pdfs(), ["scan1.pdf", "scan2.pdf"])
+        self.assertEqual(report.load_reviews(), [])  # no longer counted
+
+    def test_undo_never_overwrites_another_file(self):
+        first, _ = self.load_folder()
+        self.save(first["id"], "2/23/26")
+        (self.folder / "scan1.pdf").write_bytes(b"%PDF-1.4 another file")
+        resp = self.call("post", f"/api/items/{first['id']}/undo")
+        self.assertEqual(resp.json["file"], "scan1 (2).pdf")
+        self.assertEqual((self.folder / "scan1.pdf").read_bytes(), b"%PDF-1.4 another file")
+
+    def test_old_log_lines_still_count(self):
+        self.log.write_text(
+            '{"saved_at": "2026-11-30T10:00:00", "route": "quick", "reasons": [], "edited": []}\n'
+            '{"saved_at": "2026-11-30T10:01:00", "route": "quick", "reasons": [], "edited": []}\n')
+        self.assertEqual(len(report.load_reviews()), 2)
 
     def test_stats_page_and_history(self):
         rows = [

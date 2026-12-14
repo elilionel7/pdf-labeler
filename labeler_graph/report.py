@@ -27,26 +27,36 @@ from readers import cost_usd
 REVIEW_LOG = Path.home() / ".pdf-labeler" / "graph-reviews.jsonl"
 
 
-def append_review(record: Dict[str, Any], path: Optional[Path] = None) -> None:
+def append_review(record: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
+    """Append one line and return it. A record's own saved_at is kept."""
     path = path or REVIEW_LOG
     path.parent.mkdir(parents=True, exist_ok=True)
+    line = {"saved_at": datetime.now().isoformat(timespec="seconds"), **record}
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a") as fh:
-        fh.write(json.dumps({"saved_at": datetime.now().isoformat(timespec="seconds"),
-                             **record}) + "\n")
+        fh.write(json.dumps(line) + "\n")
+    return line
 
 
 def load_reviews(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Every reviewed file once, oldest first.
+
+    Saving a file again, or undoing a save, appends a new line with the same
+    review_id, so only the last line per file counts. A last line marked
+    "undone" means the file isn't saved any more and drops out.
+    """
     path = path or REVIEW_LOG
     if not path.exists():
         return []
-    out = []
-    for line in path.read_text().splitlines():
+    latest: Dict[Any, Dict[str, Any]] = {}
+    for n, line in enumerate(path.read_text().splitlines()):
         try:
-            out.append(json.loads(line))
+            record = json.loads(line)
         except json.JSONDecodeError:
             continue
-    return out
+        latest[record.get("review_id") or ("line", n)] = record
+    kept = [r for r in latest.values() if not r.get("undone")]
+    return sorted(kept, key=lambda r: r["saved_at"])
 
 
 def summarize(reviews: List[Dict[str, Any]]) -> Dict[str, Any]:

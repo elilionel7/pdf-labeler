@@ -113,8 +113,9 @@ async function open(id) {
   verdict.replaceChildren();
   verdict.className = item.route;
   if (item.status === "renamed") {
-    verdict.className = "";
-    verdict.textContent = "Saved.";
+    verdict.className = "saved";
+    verdict.textContent = "Saved. To correct it, change anything below and save again: " +
+      "the file is renamed, not copied.";
   } else if (item.route === "quick") {
     verdict.textContent = "Both reads agree and the name is on your list.";
   } else if (item.route === "careful") {
@@ -131,19 +132,21 @@ async function open(id) {
   $("f-name").value = f.name;
   $("f-type").value = f.type;
   $("f-dates").value = f.dates;
-  $("new-name").textContent = item.suggested || "—";
-  const editable = item.status === "ready";
+  $("new-name").textContent = (item.status === "renamed" ? item.file : item.suggested) || "—";
+  const editable = item.status === "ready" || item.status === "renamed";
+  $("save-label").textContent = item.status === "renamed" ? "Save correction" : "Save & next";
   for (const id of ["f-name", "f-type", "f-dates", "save"]) $(id).disabled = !editable;
 
   const body = $("compare").querySelector("tbody");
   body.replaceChildren();
   const v = item.verifier;
+  const x = item.extractor || { name: "", type: "", dates: "" };
   for (const [label, key] of [["Name", "name"], ["Type", "type"], ["Dates", "dates"]]) {
     const tr = el("tr");
-    tr.append(el("th", "", label), el("td", "", f[key] || "—"));
+    tr.append(el("th", "", label), el("td", "", x[key] || "—"));
     const other = v ? v[key] || "—" : "failed";
     const td = el("td", "", other);
-    if (v && (f[key] || "").toLowerCase() !== (v[key] || "").toLowerCase()) td.classList.add("diff");
+    if (v && (x[key] || "").toLowerCase() !== (v[key] || "").toLowerCase()) td.classList.add("diff");
     tr.append(td);
     body.append(tr);
   }
@@ -200,11 +203,12 @@ $("label-form").addEventListener("submit", async (e) => {
   try {
     const done = current.id;
     const order = listOrder();
-    await api(`/api/items/${done}/save`, {
+    const saved = await api(`/api/items/${done}/save`, {
       method: "POST",
       body: JSON.stringify(fieldValues()),
     });
     skipped.delete(done);
+    showUndo(done, saved.file);
     await refresh();
     const next = nextId(done, order);
     if (next) await open(next); else await open(done);
@@ -223,8 +227,48 @@ $("skip").addEventListener("click", () => {
 
 for (const id of ["f-name", "f-type", "f-dates"]) $(id).addEventListener("input", updatePreview);
 
+// Undo: offered for UNDO_SECONDS after each save. It puts the old filename
+// back and reopens the file. Later corrections happen from the Saved group.
+const UNDO_SECONDS = 10;
+let undoFor = null;
+let undoTimer = null;
+
+function showUndo(id, file) {
+  undoFor = id;
+  $("toast-text").textContent = `Saved as ${file}`;
+  $("toast").hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(hideUndo, UNDO_SECONDS * 1000);
+}
+
+function hideUndo() {
+  undoFor = null;
+  $("toast").hidden = true;
+}
+
+async function undoLastSave() {
+  const id = undoFor;
+  if (!id) return;
+  hideUndo();
+  try {
+    await api(`/api/items/${id}/undo`, { method: "POST" });
+    await refresh();
+    await open(id);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+$("undo").addEventListener("click", undoLastSave);
+
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") $("label-form").requestSubmit();
+  // ⌘Z undoes the save, except while typing in a field (there it undoes typing).
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && undoFor && !typing) {
+    e.preventDefault();
+    undoLastSave();
+  }
 });
 
 refresh();
