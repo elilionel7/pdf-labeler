@@ -1,62 +1,62 @@
 {
- "generated": "2026-12-14T12:47:23",
+ "generated": "2026-12-17T16:52:02",
  "totals": {
-  "reviewed": 541,
+  "reviewed": 782,
   "lanes": {
    "quick": {
-    "reviewed": 114,
+    "reviewed": 172,
     "fixed": 0,
     "fields": {},
-    "review_seconds": 221
+    "review_seconds": 297
    },
    "careful": {
-    "reviewed": 427,
-    "fixed": 102,
+    "reviewed": 610,
+    "fixed": 157,
     "fields": {
-     "type": 17,
-     "dates": 74,
-     "name": 22
+     "type": 19,
+     "dates": 114,
+     "name": 41
     },
-    "review_seconds": 6816
+    "review_seconds": 9499
    }
   },
   "reasons": {
    "dates_unsure": {
-    "files": 342,
-    "fixed": 84
+    "files": 497,
+    "fixed": 135
    },
    "dates_mismatch": {
-    "files": 167,
-    "fixed": 64
+    "files": 239,
+    "fixed": 97
    },
    "not_on_roster": {
-    "files": 93,
-    "fixed": 25
+    "files": 135,
+    "fixed": 40
    },
    "name_mismatch": {
-    "files": 67,
-    "fixed": 20
+    "files": 102,
+    "fixed": 30
    },
    "missing_type": {
-    "files": 17,
-    "fixed": 17
+    "files": 18,
+    "fixed": 18
    },
    "type_mismatch": {
-    "files": 13,
-    "fixed": 5
+    "files": 16,
+    "fixed": 7
    },
    "missing_dates": {
-    "files": 10,
-    "fixed": 10
+    "files": 13,
+    "fixed": 13
    },
    "missing_name": {
-    "files": 7,
-    "fixed": 7
+    "files": 9,
+    "fixed": 9
    }
   },
-  "cost_usd": 0.705,
+  "cost_usd": 1.0203,
   "first": "2026-11-30",
-  "last": "2026-12-14"
+  "last": "2026-12-17"
  },
  "jobs": [
   {
@@ -172,6 +172,63 @@
     }
    },
    "cost_usd": 0.3425
+  },
+  {
+   "date": "2026-12-17",
+   "reviewed": 241,
+   "lanes": {
+    "quick": {
+     "reviewed": 58,
+     "fixed": 0,
+     "fields": {},
+     "review_seconds": 76
+    },
+    "careful": {
+     "reviewed": 183,
+     "fixed": 55,
+     "fields": {
+      "name": 19,
+      "type": 2,
+      "dates": 40
+     },
+     "review_seconds": 2684
+    }
+   },
+   "reasons": {
+    "dates_unsure": {
+     "files": 155,
+     "fixed": 51
+    },
+    "dates_mismatch": {
+     "files": 72,
+     "fixed": 33
+    },
+    "not_on_roster": {
+     "files": 42,
+     "fixed": 15
+    },
+    "name_mismatch": {
+     "files": 35,
+     "fixed": 10
+    },
+    "type_mismatch": {
+     "files": 3,
+     "fixed": 2
+    },
+    "missing_dates": {
+     "files": 3,
+     "fixed": 3
+    },
+    "missing_name": {
+     "files": 2,
+     "fixed": 2
+    },
+    "missing_type": {
+     "files": 1,
+     "fixed": 1
+    }
+   },
+   "cost_usd": 0.3153
   }
  ]
 }
