@@ -64,6 +64,15 @@ fix. It contains **no names, dates or filenames**, so you can paste it as-is.
 The key line is how many files you fixed in **Looks right**: those are
 mistakes the app missed.
 
+### New names
+
+When the name you save isn't on your list, a ticked box offers to add it:
+clients for PCS, IHR, Trans and E&D forms, employees for TS. The next files
+with that person then match instead of landing in *Careful look*. A name
+that's only a close spelling of someone already listed isn't added (the
+reader would match that person anyway). Undo takes an added name back off.
+The lists are shared with the desktop app.
+
 ## Stats page
 
 Every label job you save is kept in `~/.pdf-labeler/graph-reviews.jsonl`, so

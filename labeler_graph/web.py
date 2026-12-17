@@ -36,7 +36,8 @@ from graph import build_graph, label_pdf
 from report import append_review, load_reviews, metrics, summarize
 from tracelog import TraceLog
 
-from ai_reader import _to_dates, load_settings
+import ai_reader
+from ai_reader import SNAP_THRESHOLD, _name_similarity, _to_dates, load_settings
 from formatter import VALID_TYPES, build_filename, clean_name, sanitize
 
 HOST = "127.0.0.1"
@@ -82,6 +83,60 @@ def unique_path(path: Path) -> Path:
         if not candidate.exists():
             return candidate
     raise AssertionError("unreachable")
+
+
+# The name lists, shared with the desktop app: employees for TS forms,
+# clients for the rest. Read fresh each time, so the next file sees a new name.
+def _list_for(ftype: str):
+    if ftype == "TS":
+        return "employee", ai_reader.load_known_names, ai_reader.save_known_names
+    if ftype in ("PCS", "IHR", "Trans", "E&D"):
+        return "client", ai_reader.load_known_clients, ai_reader.save_known_clients
+    return None
+
+
+def _norm(name: str) -> str:
+    return " ".join(name.split()).lower()
+
+
+def list_status(name: str, ftype: str) -> Dict[str, Any]:
+    """Which list applies, whether the name is on it, and any entry so close
+    that adding the name would make a near-duplicate."""
+    target = _list_for(ftype)
+    if not target:
+        return {"list": "", "on_list": False, "close_to": ""}
+    kind, load, _ = target
+    name = clean_name(name)
+    entries = [" ".join(e.split()) for e in load()]
+    if not name or any(_norm(e) == _norm(name) for e in entries):
+        return {"list": kind, "on_list": bool(name), "close_to": ""}
+    best = max(entries, key=lambda e: _name_similarity(_norm(name), _norm(e)), default="")
+    close = best if best and _name_similarity(_norm(name), _norm(best)) >= SNAP_THRESHOLD else ""
+    return {"list": kind, "on_list": False, "close_to": close}
+
+
+def add_name_to_list(name: str, ftype: str) -> bool:
+    """Add the name to its list. Skipped if it's there already or is a close
+    variant of an entry (the reader would match that entry anyway)."""
+    status = list_status(name, ftype)
+    if not status["list"] or status["on_list"] or status["close_to"]:
+        return False
+    _, load, save = _list_for(ftype)
+    save(load() + [clean_name(name)])
+    return True
+
+
+def remove_name_from_list(name: str, ftype: str) -> None:
+    """Take back a name a save added (used by Undo)."""
+    target = _list_for(ftype)
+    if not target:
+        return
+    _, load, save = target
+    entries = load()
+    for i, e in enumerate(entries):
+        if _norm(e) == _norm(name):
+            save(entries[:i] + entries[i + 1:])
+            return
 
 
 def is_pdf(path: Path) -> bool:
@@ -263,7 +318,7 @@ class Workspace:
         return item
 
     def save(self, item: Item, name: str, ftype: str, dates_raw: str,
-             active_seconds: Optional[float] = None) -> Item:
+             active_seconds: Optional[float] = None, add_to_list: bool = False) -> Item:
         """Rename the file. A saved file can be saved again to correct it.
 
         active_seconds is the time the page saw you working on this file
@@ -293,17 +348,23 @@ class Workspace:
         ) if changed]
         usage = [st["summary"] for st in item.state.get("steps", [])
                  if "input_tokens" in st["summary"]]
+        try:
+            added = add_to_list and add_name_to_list(name, ftype)
+        except OSError:  # the rename is done; a list we can't write shouldn't undo it
+            added = False
         record = append_review({
             "review_id": item.review_id,
             "route": item.state.get("route"),
             "reasons": item.state.get("reasons", []),
             "edited": edited,
+            "added_to_list": bool(added),
             "review_seconds": round(item.review_seconds, 1),
             "input_tokens": sum(u["input_tokens"] for u in usage),
             "output_tokens": sum(u["output_tokens"] for u in usage),
         })
         fields = {"name": clean_name(name), "type": ftype, "dates": dates_to_string(dates)}
-        item.saves.append({**before, "record": record, "fields": fields})
+        item.saves.append({**before, "record": record, "fields": fields,
+                           "added_name": (clean_name(name), ftype) if added else None})
         item.path = target
         item.status = "renamed"
         return item
@@ -317,6 +378,8 @@ class Workspace:
         item.saves.pop()
         item.path = back
         item.status = last["from_status"]
+        if last.get("added_name"):
+            remove_name_from_list(*last["added_name"])
         # The stats go back to the save before this one, or drop the file.
         append_review(item.saves[-1]["record"] if item.saves
                       else {"review_id": item.review_id, "undone": True})
@@ -411,10 +474,19 @@ def create_app(labeler: Optional[Callable[[str], Dict[str, Any]]] = None,
             with work.lock:
                 active = body.get("active_seconds")
                 work.save(it, body.get("name", ""), body.get("type", ""), body.get("dates", ""),
-                          active if isinstance(active, (int, float)) else None)
+                          active if isinstance(active, (int, float)) else None,
+                          body.get("add_to_list") is True)
         except (ValueError, OSError) as exc:
             return jsonify(error=str(exc)), 400
-        return jsonify(it.summary())
+        added = it.saves[-1]["added_name"]
+        return jsonify({**it.summary(), "added_to_list": list_status("", added[1])["list"]
+                        if added else ""})
+
+    @app.post("/api/list-status")
+    def name_list_status():
+        """Whether a name is on the list for this form type, for the Add box."""
+        body = request.get_json(force=True) or {}
+        return jsonify(list_status(str(body.get("name", "")), str(body.get("type", ""))))
 
     @app.post("/api/items/<item_id>/undo")
     def undo(item_id: str):

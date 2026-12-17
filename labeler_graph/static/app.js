@@ -97,7 +97,30 @@ function updatePreview() {
   previewTimer = setTimeout(async () => {
     const { filename } = await api("/api/preview", { method: "POST", body: JSON.stringify(fieldValues()) });
     $("new-name").textContent = filename || "— fill in name, type and at least one date";
+    updateListNote();
   }, 150);
+}
+
+// The "Add to your list" box: shown when the name isn't on the list for this
+// form type. A close spelling of an entry isn't offered (it would make a
+// near-duplicate the reader can't tell apart).
+let listChecked = 0;
+async function updateListNote() {
+  const ask = ++listChecked;
+  const { name, type } = fieldValues();
+  const s = await api("/api/list-status", { method: "POST", body: JSON.stringify({ name, type }) });
+  if (ask !== listChecked) return;  // a newer check is on its way
+  const editable = !$("f-name").disabled;
+  const offer = editable && s.list && name.trim() && !s.on_list;
+  $("list-note").hidden = !offer;
+  $("add-to-list-row").hidden = !offer || !!s.close_to;
+  $("close-to-text").hidden = !offer || !s.close_to;
+  $("add-to-list-text").textContent = `Add “${name.trim()}” to your ${s.list} list`;
+  $("close-to-text").textContent = `Not on your list, but close to “${s.close_to}”, so it won't be added.`;
+}
+
+function addToListChosen() {
+  return !$("list-note").hidden && !$("add-to-list-row").hidden && $("add-to-list").checked;
 }
 
 async function open(id) {
@@ -137,6 +160,9 @@ async function open(id) {
   const editable = item.status === "ready" || item.status === "renamed";
   $("save-label").textContent = item.status === "renamed" ? "Save correction" : "Save & next";
   for (const id of ["f-name", "f-type", "f-dates", "save"]) $(id).disabled = !editable;
+  $("add-to-list").checked = true;
+  $("list-note").hidden = true;
+  updateListNote();
 
   const body = $("compare").querySelector("tbody");
   body.replaceChildren();
@@ -270,10 +296,15 @@ $("label-form").addEventListener("submit", async (e) => {
     const order = listOrder();
     const saved = await api(`/api/items/${done}/save`, {
       method: "POST",
-      body: JSON.stringify({ ...fieldValues(), active_seconds: Math.round(activeMs / 100) / 10 }),
+      body: JSON.stringify({
+        ...fieldValues(),
+        active_seconds: Math.round(activeMs / 100) / 10,
+        add_to_list: addToListChosen(),
+      }),
     });
     skipped.delete(done);
-    showUndo(done, saved.file);
+    showUndo(done, saved.file + (saved.added_to_list
+      ? ` · added ${fieldValues().name.trim()} to your ${saved.added_to_list} list` : ""));
     await refresh();
     const next = nextId(done, order);
     if (next) await open(next); else await open(done);

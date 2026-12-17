@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import ai_reader
 import report
 from tracelog import TraceLog
 from web import create_app, parse_dates_field
@@ -43,6 +44,15 @@ class WebTest(unittest.TestCase):
         patcher = patch.object(report, "REVIEW_LOG", self.log)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Name lists in the temp folder, never the real ones.
+        self.clients = root / "clients.txt"
+        self.employees = root / "names.txt"
+        self.clients.write_text("Alma Testperson\nBruno Sample")
+        self.employees.write_text("Cora Worker")
+        for attr, path in (("CLIENTS_FILE", self.clients), ("NAMES_FILE", self.employees)):
+            p = patch.object(ai_reader, attr, path)
+            p.start()
+            self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
         self.app = create_app(labeler=fake_state, trace=TraceLog(False, root / "traces"))
         self.client = self.app.test_client()
@@ -251,6 +261,50 @@ class WebTest(unittest.TestCase):
                       "edited": [], "review_seconds": 5000}
         self.assertEqual(report.summarize([long_break])["lanes"]["careful"]["review_seconds"],
                          report.MAX_FILE_SECONDS)
+
+    def test_save_can_add_a_new_name_to_the_list(self):
+        first, second = self.load_folder()
+        status = self.call("post", "/api/list-status", {"name": "dana newperson", "type": "PCS"}).json
+        self.assertEqual(status, {"list": "client", "on_list": False, "close_to": ""})
+
+        resp = self.call("post", f"/api/items/{first['id']}/save",
+                         {"name": "dana newperson", "type": "PCS", "dates": "2/23/26",
+                          "add_to_list": True})
+        self.assertEqual(resp.json["added_to_list"], "client")
+        self.assertEqual(self.clients.read_text().splitlines()[-1], "Dana Newperson")
+        self.assertTrue(json.loads(self.log.read_text().splitlines()[-1])["added_to_list"])
+        self.assertNotIn("Dana", self.log.read_text())  # the log still holds no names
+
+        # Saving the same name again doesn't add it twice.
+        self.call("post", f"/api/items/{second['id']}/save",
+                  {"name": "Dana Newperson", "type": "PCS", "dates": "2/24/26", "add_to_list": True})
+        self.assertEqual(self.clients.read_text().count("Dana Newperson"), 1)
+
+        # Undo on the first file takes the name back off.
+        self.call("post", f"/api/items/{first['id']}/undo")
+        self.assertNotIn("Dana Newperson", self.clients.read_text())
+
+    def test_names_go_to_the_right_list_or_not_at_all(self):
+        first, second = self.load_folder()
+        self.call("post", f"/api/items/{first['id']}/save",
+                  {"name": "Eli Staff", "type": "TS", "dates": "2/23/26", "add_to_list": True})
+        self.assertIn("Eli Staff", self.employees.read_text())
+        self.assertNotIn("Eli Staff", self.clients.read_text())
+
+        # A close spelling of someone on the list isn't added as a near-duplicate.
+        status = self.call("post", "/api/list-status", {"name": "Alma Testpersen", "type": "PCS"}).json
+        self.assertEqual(status["close_to"], "Alma Testperson")
+        resp = self.call("post", f"/api/items/{second['id']}/save",
+                         {"name": "Alma Testpersen", "type": "PCS", "dates": "2/23/26",
+                          "add_to_list": True})
+        self.assertEqual(resp.json["added_to_list"], "")
+        self.assertNotIn("Testpersen", self.clients.read_text())
+
+    def test_names_are_not_added_unless_asked(self):
+        first, _ = self.load_folder()
+        self.call("post", f"/api/items/{first['id']}/save",
+                  {"name": "Fay Other", "type": "PCS", "dates": "2/23/26"})
+        self.assertNotIn("Fay Other", self.clients.read_text())
 
     def test_incomplete_fields_are_refused(self):
         item = self.load_folder()[0]
